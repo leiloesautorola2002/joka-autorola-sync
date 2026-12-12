@@ -1,0 +1,21 @@
+name: Atualizar AUTOROLA 6h
+on:
+  schedule:
+    - cron: '45 0,6,12,18 * * *'
+  workflow_dispatch:
+
+jobs:
+  importar_autorola:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install && npx playwright install chromium
+      - run: node scraper.js
+        env:
+          AUTOROLA_COOKIES_JSON: ${{ secrets.AUTOROLA_COOKIES_JSON }}
+          AUTOROLA_EMAIL: ${{ secrets.AUTOROLA_EMAIL }}
+          AUTOROLA_PASS: ${{ secrets.AUTOROLA_PASS }}
