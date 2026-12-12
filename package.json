@@ -1,0 +1,7 @@
+{
+  "name": "joka-autorola-sync",
+  "version": "1.0.0",
+  "dependencies": {
+    "playwright": "^1.42.0"
+  }
+}
