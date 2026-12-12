@@ -4,7 +4,8 @@ const SB_HOST = ["lwhsnaujqgjrknhyssyf", "supabase", "co"].join(".");
 const SB_URL = "https://" + SB_HOST;
 const SB_KEY = "sb_publishable_57BDd94eXdBrEEV2KLMD-g_f6LlbY67";
 
-const MAX_PAGINAS = 30;
+const BASE_URL_CARROS = "https://autorola.pt";
+const MAX_PAGINAS = 60;
 const LOTE_UPLOAD_CARROS = 100;
 
 async function limparLotesAntigos() {
@@ -36,22 +37,29 @@ async function enviarRegistoSupabase(idRegisto, textoBruto) {
 async function garantirSessao(context, page) {
   if (process.env.AUTOROLA_COOKIES_JSON) {
     try {
-      const cookies = JSON.parse(process.env.AUTOROLA_COOKIES_JSON);
-      await context.addCookies(cookies);
-      console.log("Cookies Autorola carregados!");
+      const rawCookies = JSON.parse(process.env.AUTOROLA_COOKIES_JSON);
+      const cookiesLimpos = rawCookies.map(c => {
+        const cookie = { ...c };
+        if (!["Strict", "Lax", "None"].includes(cookie.sameSite)) {
+          cookie.sameSite = "Lax";
+        }
+        return cookie;
+      });
+      await context.addCookies(cookiesLimpos);
+      console.log("Cookies Autorola carregados com sucesso!");
     } catch (e) {
-      console.log("Aviso cookies:", e.message);
+      console.log("Aviso ao ler cookies:", e.message);
     }
   }
 
-  const urlLista = "https://autorola.pt";
-  await page.goto(urlLista, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.waitForTimeout(4000);
+  await page.goto(BASE_URL_CARROS, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForTimeout(4500);
 
   let logado = await page.evaluate(() =>
-    document.body.innerText.includes("Veículos em leilão") ||
+    document.querySelectorAll('a[href*="/enrollment/"]').length > 0 ||
     document.body.innerText.includes("Buy now") ||
-    document.body.innerText.includes("Leilão 24/7")
+    document.body.innerText.includes("Terminar sessão") ||
+    document.body.innerText.includes("Logout")
   );
 
   if (logado) {
@@ -64,14 +72,19 @@ async function garantirSessao(context, page) {
     throw new Error("Configura AUTOROLA_EMAIL, AUTOROLA_PASS ou AUTOROLA_COOKIES_JSON nos Secrets!");
   }
 
+  try {
+    const btnCookie = page.locator('button:has-text("Aceitar"), button:has-text("Accept"), button:has-text("Permitir")').first();
+    if (await btnCookie.isVisible({ timeout: 2500 })) await btnCookie.click();
+  } catch (e) {}
+
   const btnLogin = page.locator('a:has-text("Login"), button:has-text("Login"), a:has-text("Entrar")').first();
   if (await btnLogin.isVisible({ timeout: 3000 }).catch(() => false)) {
     await btnLogin.click();
     await page.waitForTimeout(2000);
   }
 
-  const inputUser = page.locator('input[type="text"], input[type="email"], input[name*="user"], input[name*="login"]').first();
-  const inputPass = page.locator('input[type="password"]').first();
+  const inputUser = page.locator('input[type="text"]:visible, input[type="email"]:visible, input[name*="user"]:visible').first();
+  const inputPass = page.locator('input[type="password"]:visible').first();
 
   await inputUser.waitFor({ timeout: 15000 });
   await inputUser.fill(process.env.AUTOROLA_EMAIL.trim());
@@ -79,62 +92,68 @@ async function garantirSessao(context, page) {
   await inputPass.press('Enter');
 
   await page.waitForTimeout(7000);
-  await page.goto(urlLista, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.waitForTimeout(3000);
+  await page.goto(BASE_URL_CARROS, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForTimeout(4000);
 
   logado = await page.evaluate(() =>
-    document.body.innerText.includes("Veículos em leilão") ||
-    document.body.innerText.includes("Buy now")
+    document.querySelectorAll('a[href*="/enrollment/"]').length > 0 ||
+    document.body.innerText.includes("Buy now") ||
+    document.body.innerText.includes("Terminar sessão")
   );
-  if (!logado) throw new Error("Nao foi possivel entrar na Autorola. Use AUTOROLA_COOKIES_JSON.");
+  if (!logado) throw new Error("Nao foi possivel entrar na Autorola. Atualiza o AUTOROLA_COOKIES_JSON.");
   console.log("Login automatico efetuado!");
 }
 
-async function extrairPagina(page, pageNum) {
-  const url = `https://autorola.pt{pageNum}`;
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.waitForTimeout(3500);
+async function extrairCarrosDaPaginaAtual(page) {
+  await page.waitForSelector('a[href*="/enrollment/"]', { timeout: 12000 }).catch(() => {});
 
-  // Scroll para carregar imagens
+  // Scroll suave para carregar fotos lazy-load
   await page.evaluate(async () => {
-    for (let y = 0; y <= document.body.scrollHeight; y += 800) {
+    const altura = document.body.scrollHeight || 4500;
+    for (let y = 0; y <= altura; y += 800) {
       window.scrollTo(0, y);
       await new Promise(r => setTimeout(r, 100));
     }
     window.scrollTo(0, 0);
   });
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(700);
 
   return await page.evaluate(() => {
     const itens = [];
     const vistos = new Set();
-    const links = Array.from(document.querySelectorAll('a[href*="/vehicle/"], a[href*="/car/"], a[href*="id="]'));
+    const links = Array.from(document.querySelectorAll('a[href*="/enrollment/"]'));
 
     for (const a of links) {
       const href = a.getAttribute('href') || "";
-      const mId = href.match(/(\d{6,10})/);
+      const mId = href.match(/\/enrollment\/(\d{5,12})/);
       if (!mId) continue;
       const ref = mId[1];
       if (vistos.has(ref)) continue;
 
+      // Sobe até ao contentor completo deste cartão (garantindo que não engloba outro carro)
       let card = a;
-      for (let i = 0; i < 7 && card.parentElement && card.parentElement !== document.body; i++) {
+      let melhorCard = a;
+      for (let i = 0; i < 9 && card.parentElement && card.parentElement !== document.body; i++) {
         const pai = card.parentElement;
-        const txt = pai.innerText || "";
-        if (txt.includes("km") && (txt.includes("EUR") || txt.includes("€"))) {
-          card = pai;
-          break;
-        }
+        const refsNoPai = new Set(
+          Array.from(pai.querySelectorAll('a[href*="/enrollment/"]'))
+            .map(el => (el.getAttribute('href') || "").match(/\/enrollment\/(\d{5,12})/)?.[1])
+            .filter(Boolean)
+        );
+        if (refsNoPai.size > 1) break;
+        melhorCard = pai;
         card = pai;
       }
 
-      const texto = (card.innerText || "").trim();
-      if (!texto || !texto.includes("km")) continue;
+      const texto = (melhorCard.innerText || "").trim();
+      if (!texto || texto.length < 15) continue;
       vistos.add(ref);
 
-      const img = card.querySelector('img[src*="http"]');
-      const foto = img ? (img.currentSrc || img.src || "") : "";
-      const urlCompleta = href.startsWith("http") ? href : "https://autorola.pt" + href;
+      const img = melhorCard.querySelector('img[src*="http"], img[data-src*="http"]');
+      const foto = img ? (img.currentSrc || img.src || img.getAttribute('data-src') || "") : "";
+      const urlCompleta = href.startsWith("http")
+        ? href
+        : "https://www.autorola.pt" + (href.startsWith("/") ? href : "/" + href);
 
       itens.push(
         `Referência: ${ref}\n` +
@@ -158,14 +177,52 @@ async function extrairPagina(page, pageNum) {
 
   try {
     await garantirSessao(context, page);
+
+    if (!page.url().includes("/vehicles")) {
+      await page.goto(BASE_URL_CARROS, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      await page.waitForTimeout(4000);
+    }
+
     let todosCarros = [];
+    const refsGlobais = new Set();
 
     for (let p = 1; p <= MAX_PAGINAS; p++) {
-      console.log(`A extrair pagina ${p} da Autorola...`);
-      const carrosPagina = await extrairPagina(page, p);
-      if (carrosPagina.length === 0) break;
-      todosCarros.push(...carrosPagina);
-      console.log(`Encontrados ${carrosPagina.length} carros na pagina ${p}.`);
+      console.log(`A extrair pagina ${p} (${page.url()})...`);
+      const carrosPagina = await extrairCarrosDaPaginaAtual(page);
+
+      let novosNestaPagina = 0;
+      for (const item of carrosPagina) {
+        const ref = item.match(/Referência:\s*(\d+)/)?.[1];
+        if (ref && !refsGlobais.has(ref)) {
+          refsGlobais.add(ref);
+          todosCarros.push(item);
+          novosNestaPagina++;
+        }
+      }
+
+      console.log(`Pagina ${p}: ${novosNestaPagina} carros novos encontrados (Total: ${todosCarros.length}).`);
+      if (novosNestaPagina === 0) break;
+
+      // Procura botão de página seguinte na paginação da Autorola
+      const btnSeguinte = page.locator(
+        'a[rel="next"]:visible, button[aria-label*="Next"]:visible, button[aria-label*="Seguinte"]:visible, a:has-text("Seguinte"):visible, a:has-text("Next"):visible, li.next a:visible, [class*="pagination"] a:has-text("›"):visible, [class*="pagination"] button:has-text("›"):visible, [class*="pagination"] a:has-text(">"):visible, [class*="pagination"] button:has-text(">"):visible'
+      ).first();
+
+      if (await btnSeguinte.isVisible({ timeout: 2500 }).catch(() => false)) {
+        const desativado = await btnSeguinte.getAttribute('disabled');
+        const ariaDisabled = await btnSeguinte.getAttribute('aria-disabled');
+        const classe = (await btnSeguinte.getAttribute('class')) || "";
+        if (desativado !== null || ariaDisabled === "true" || classe.includes("disabled")) {
+          console.log("Chegou a ultima pagina.");
+          break;
+        }
+        await btnSeguinte.click();
+        await page.waitForTimeout(4000);
+      } else {
+        const proximaUrl = `${BASE_URL_CARROS}?page=${p + 1}`;
+        await page.goto(proximaUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+        await page.waitForTimeout(4000);
+      }
     }
 
     if (todosCarros.length > 0) {
@@ -176,11 +233,10 @@ async function extrairPagina(page, pageNum) {
         await enviarRegistoSupabase(`autorola_lote_${loteNum}`, bloco);
         loteNum++;
       }
-      console.log(`Concluido! Total enviados: ${todosCarros.length} carros.`);
+      console.log(`Concluido! Total enviados para o Supabase: ${todosCarros.length} carros.`);
     } else {
-      console.log("Nenhum carro extraido.");
+      console.log("Nenhum carro extraido. Verifica se os cookies ainda estao validos.");
     }
   } finally {
     await browser.close();
   }
-})();
