@@ -107,7 +107,6 @@ async function garantirSessao(context, page) {
 async function extrairCarrosDaPaginaAtual(page) {
   await page.waitForSelector('a[href*="/enrollment/"]', { timeout: 12000 }).catch(() => {});
 
-  // Scroll suave para carregar fotos lazy-load
   await page.evaluate(async () => {
     const altura = document.body.scrollHeight || 4500;
     for (let y = 0; y <= altura; y += 800) {
@@ -130,7 +129,6 @@ async function extrairCarrosDaPaginaAtual(page) {
       const ref = mId[1];
       if (vistos.has(ref)) continue;
 
-      // Sobe até ao contentor completo deste cartão (garantindo que não engloba outro carro)
       let card = a;
       let melhorCard = a;
       for (let i = 0; i < 9 && card.parentElement && card.parentElement !== document.body; i++) {
@@ -153,7 +151,7 @@ async function extrairCarrosDaPaginaAtual(page) {
       const foto = img ? (img.currentSrc || img.src || img.getAttribute('data-src') || "") : "";
       const urlCompleta = href.startsWith("http")
         ? href
-        : "https://www.autorola.pt" + (href.startsWith("/") ? href : "/" + href);
+        : "https://autorola.pt" + (href.startsWith("/") ? href : "/" + href);
 
       itens.push(
         `Referência: ${ref}\n` +
@@ -203,7 +201,6 @@ async function extrairCarrosDaPaginaAtual(page) {
       console.log(`Pagina ${p}: ${novosNestaPagina} carros novos encontrados (Total: ${todosCarros.length}).`);
       if (novosNestaPagina === 0) break;
 
-      // Procura botão de página seguinte na paginação da Autorola
       const btnSeguinte = page.locator(
         'a[rel="next"]:visible, button[aria-label*="Next"]:visible, button[aria-label*="Seguinte"]:visible, a:has-text("Seguinte"):visible, a:has-text("Next"):visible, li.next a:visible, [class*="pagination"] a:has-text("›"):visible, [class*="pagination"] button:has-text("›"):visible, [class*="pagination"] a:has-text(">"):visible, [class*="pagination"] button:has-text(">"):visible'
       ).first();
@@ -240,3 +237,4 @@ async function extrairCarrosDaPaginaAtual(page) {
   } finally {
     await browser.close();
   }
+})();
