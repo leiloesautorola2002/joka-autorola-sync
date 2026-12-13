@@ -7,9 +7,9 @@ const SB_KEY = "sb_publishable_loygTD2h5HnfGfPzT34_Iw_r4nYOqmn";
 const AUTOROLA_HOST = ["www", "autorola", "pt"].join(".");
 const BASE_URL_CARROS = "https:" + "//" + AUTOROLA_HOST + "/vehicles";
 
-const MAX_SCROLLS = 120;
-const DETALHAR_TOP_CARROS = 400;
-const LOTE_UPLOAD_CARROS = 100;
+const MAX_SCROLLS = 1000;
+const LOTE_UPLOAD_CARROS = 200; // Envia logo para a app a cada 200 carros!
+const TEMPO_MAXIMO_MS = 48 * 60 * 1000; // Para de forma segura aos 48 min antes do limite de 55 min do GitHub
 
 async function limparLotesAntigos() {
   await fetch(SB_URL + "/rest/v1/carros_autorola?id=like.autorola_*", {
@@ -157,106 +157,18 @@ async function lerCartoesNoDOM(page) {
   });
 }
 
-async function fazerScrollInfinito(page) {
-  await page.waitForSelector('a[href*="/enrollment/"]', { timeout: 15000 }).catch(function() {});
-
-  const mapaCarros = new Map();
-  let tentativasSemNovos = 0;
-
-  for (let s = 1; s <= MAX_SCROLLS; s++) {
-    const atuais = await lerCartoesNoDOM(page);
-    let novosNesteCiclo = 0;
-
-    for (const c of atuais) {
-      if (!mapaCarros.has(c.ref)) {
-        mapaCarros.set(c.ref, c);
-        novosNesteCiclo++;
-      } else if (!mapaCarros.get(c.ref).foto && c.foto) {
-        mapaCarros.get(c.ref).foto = c.foto;
-      }
-    }
-
-    console.log("Scroll " + s + ": +" + novosNesteCiclo + " carros novos (Total acumulado: " + mapaCarros.size + ")");
-
-    if (novosNesteCiclo === 0) {
-      tentativasSemNovos++;
-      if (tentativasSemNovos >= 4) {
-        console.log("Fim do scroll infinito atingido!");
-        break;
-      }
-    } else {
-      tentativasSemNovos = 0;
-    }
-
-    const btnMostrarMais = page.locator('button:has-text("Mostrar mais"):visible, button:has-text("Load more"):visible, button:has-text("Carregar mais"):visible').first();
-    if (await btnMostrarMais.isVisible({ timeout: 500 }).catch(function() { return false; })) {
-      await btnMostrarMais.click().catch(function() {});
-      await page.waitForTimeout(2000);
-    }
-
-    await page.evaluate(function() {
-      window.scrollTo(0, document.body.scrollHeight);
-    });
-    await page.waitForTimeout(1800);
-    await page.evaluate(function() {
-      window.scrollBy(0, -250);
-    });
-    await page.waitForTimeout(400);
-    await page.evaluate(function() {
-      window.scrollTo(0, document.body.scrollHeight);
-    });
-    await page.waitForTimeout(1500);
-  }
-
-  return Array.from(mapaCarros.values());
-}
-
-async function enriquecerFichaCarro(context, carro) {
-  const page = await context.newPage();
-  try {
-    await page.goto(carro.url, { waitUntil: 'domcontentloaded', timeout: 35000 });
-    await page.waitForTimeout(1800);
-
-    const detalhes = await page.evaluate(function() {
-      const txt = (document.body.innerText || "").trim();
-
-      const mCc = txt.match(/(\d[\d.\s]{2,4})\s*(?:cm3|cm³|cc|ccm)\b/i);
-      const cc = mCc ? mCc[1].replace(/[^\d]/g, "") : "";
-
-      const mCo2 = txt.match(/(\d{2,3})\s*g\/km/i);
-      const co2 = mCo2 ? mCo2[1] : "";
-
-      let caixa = "";
-      if (/autom[aá]tic|automatic|dsg|s-tronic|tiptronic|cvt|multitronic/i.test(txt)) caixa = "Automática";
-      else if (/manual|mec[aâ]nic/i.test(txt)) caixa = "Manual";
-
-      const fotos = Array.from(document.querySelectorAll('img[src*="http"]'))
-        .map(function(img) { return img.currentSrc || img.src || ""; })
-        .filter(function(u) { return u && u.indexOf("svg") === -1 && u.indexOf("logo") === -1 && u.indexOf("flag") === -1 && u.indexOf("icon") === -1; })
-        .slice(0, 12);
-
-      const linhasRelevantes = txt.split("\n")
-        .map(function(l) { return l.trim(); })
-        .filter(function(l) { return l.length > 2 && l.length < 140; })
-        .slice(0, 65)
-        .join(" | ");
-
-      return { cc: cc, co2: co2, caixa: caixa, fotos: fotos, linhasRelevantes: linhasRelevantes };
-    });
-
-    carro.cc = detalhes.cc;
-    carro.co2 = detalhes.co2;
-    carro.caixa = detalhes.caixa;
-    if (!carro.foto && detalhes.fotos.length > 0) carro.foto = detalhes.fotos[0];
-    carro.galeria = detalhes.fotos.join(", ");
-    carro.detalhesFicha = detalhes.linhasRelevantes;
-  } catch (e) {
-  } finally {
-    await page.close();
-  }
+function formatarBlocoCarro(c) {
+  return [
+    "Referência: " + c.ref,
+    "URL: " + c.url,
+    "Foto: " + c.foto,
+    c.textoLista,
+    "---FIM_CARRO---"
+  ].filter(Boolean).join("\n");
 }
 
 (async function() {
+  const inicioExecucao = Date.now();
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
@@ -266,45 +178,85 @@ async function enriquecerFichaCarro(context, carro) {
 
   try {
     await garantirSessao(context, page);
-console.log("A iniciar scroll infinito para carregar todos os carros...");
-const todosCarros = await fazerScrollInfinito(page);
-console.log("Scroll concluido! Total de carros recolhidos: " + todosCarros.length);
-const limiteDetalhes = Math.min(todosCarros.length, DETALHAR_TOP_CARROS);
-console.log("A extrair dados tecnicos das fichas de " + limiteDetalhes + " carros...");
-for (let i = 0; i < limiteDetalhes; i += 4) {
-const grupo = todosCarros.slice(i, i + 4);
-await Promise.all(grupo.map(function(c) { return enriquecerFichaCarro(context, c); }));
-if ((i + 4) % 40 === 0 || i + 4 >= limiteDetalhes) {
-console.log("Fichas detalhadas: " + Math.min(i + 4, limiteDetalhes) + " / " + limiteDetalhes);
-}
-}
-if (todosCarros.length > 0) {
-await limparLotesAntigos();
-let loteNum = 1;
-const blocosFormatados = todosCarros.map(function(c) {
-return [
-"Referência: " + c.ref,
-"URL: " + c.url,
-"Foto: " + c.foto,
-c.galeria ? "Galeria: " + c.galeria : "",
-c.cc ? "Cilindrada: " + c.cc + " cc" : "",
-c.co2 ? "CO2: " + c.co2 + " g/km" : "",
-c.caixa ? "Caixa: " + c.caixa : "",
-c.textoLista,
-c.detalhesFicha ? "Ficha Técnica: " + c.detalhesFicha : "",
-"---FIM_CARRO---"
-].filter(Boolean).join("\n");
-});
-for (let i = 0; i < blocosFormatados.length; i += LOTE_UPLOAD_CARROS) {
-const bloco = blocosFormatados.slice(i, i + LOTE_UPLOAD_CARROS).join("\n");
-await enviarRegistoSupabase("autorola_lote_" + loteNum, bloco);
-loteNum++;
-}
-console.log("Concluido! Total enviados para o Supabase: " + todosCarros.length + " carros completos.");
-} else {
-console.log("Nenhum carro extraido.");
-}
-} finally {
-await browser.close();
-}
+    await page.waitForSelector('a[href*="/enrollment/"]', { timeout: 15000 }).catch(function() {});
+
+    // Limpa os lotes antigos logo no início para começar a preencher de imediato
+    await limparLotesAntigos();
+    console.log("Lotes antigos limpos. A iniciar recolha e envio de 200 em 200 carros...");
+
+    const refsVistas = new Set();
+    let filaParaEnviar = [];
+    let loteNum = 1;
+    let totalEnviados = 0;
+    let tentativasSemNovos = 0;
+
+    for (let s = 1; s <= MAX_SCROLLS; s++) {
+      if (Date.now() - inicioExecucao > TEMPO_MAXIMO_MS) {
+        console.log("Tempo limite seguro atingido (48 min). A finalizar envios pendentes...");
+        break;
+      }
+
+      const atuais = await lerCartoesNoDOM(page);
+      let novosNesteCiclo = 0;
+
+      for (const c of atuais) {
+        if (!refsVistas.has(c.ref)) {
+          refsVistas.add(c.ref);
+          filaParaEnviar.push(formatarBlocoCarro(c));
+          novosNesteCiclo++;
+        }
+      }
+
+      // Sempre que acumular 200 carros, envia logo um lote para o Supabase
+      while (filaParaEnviar.length >= LOTE_UPLOAD_CARROS) {
+        const lote = filaParaEnviar.splice(0, LOTE_UPLOAD_CARROS);
+        await enviarRegistoSupabase("autorola_lote_" + loteNum, lote.join("\n"));
+        totalEnviados += lote.length;
+        console.log(">>> Lote " + loteNum + " enviado para a app! (Total ja disponivel na app: " + totalEnviados + " carros)");
+        loteNum++;
+      }
+
+      console.log("Scroll " + s + ": +" + novosNesteCiclo + " novos (Total lidos: " + refsVistas.size + " | Em fila: " + filaParaEnviar.length + ")");
+
+      if (novosNesteCiclo === 0) {
+        tentativasSemNovos++;
+        if (tentativasSemNovos >= 5) {
+          console.log("Fim da lista da Autorola atingido!");
+          break;
+        }
+      } else {
+        tentativasSemNovos = 0;
+      }
+
+      const btnMostrarMais = page.locator('button:has-text("Mostrar mais"):visible, button:has-text("Load more"):visible, button:has-text("Carregar mais"):visible').first();
+      if (await btnMostrarMais.isVisible({ timeout: 500 }).catch(function() { return false; })) {
+        await btnMostrarMais.click().catch(function() {});
+        await page.waitForTimeout(1500);
+      }
+
+      await page.evaluate(function() {
+        window.scrollTo(0, document.body.scrollHeight);
+      });
+      await page.waitForTimeout(1400);
+      await page.evaluate(function() {
+        window.scrollBy(0, -250);
+      });
+      await page.waitForTimeout(300);
+      await page.evaluate(function() {
+        window.scrollTo(0, document.body.scrollHeight);
+      });
+      await page.waitForTimeout(1200);
+    }
+
+    // Envia os carros restantes que sobraram na fila (< 200)
+    if (filaParaEnviar.length > 0) {
+      await enviarRegistoSupabase("autorola_lote_" + loteNum, filaParaEnviar.join("\n"));
+      totalEnviados += filaParaEnviar.length;
+      console.log(">>> Lote final " + loteNum + " enviado! Total final na app: " + totalEnviados + " carros.");
+    }
+
+    console.log("Concluido com sucesso! Total disponivel no Supabase: " + totalEnviados + " carros.");
+  } finally {
+    await browser.close();
+  }
 })();
