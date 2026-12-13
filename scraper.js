@@ -43,6 +43,9 @@ async function garantirSessao(context, page) {
         if (!["Strict", "Lax", "None"].includes(cookie.sameSite)) {
           cookie.sameSite = "Lax";
         }
+        if (typeof cookie.partitionKey !== "string") {
+          delete cookie.partitionKey;
+        }
         return cookie;
       });
       await context.addCookies(cookiesLimpos);
