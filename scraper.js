@@ -55,12 +55,17 @@ async function garantirSessao(context, page) {
     }
   }
 
-  await page.goto(BASE_URL_CARROS, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.waitForTimeout(4500);
+  await page.goto(BASE_URL_CARROS, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => {});
+  await page.waitForSelector('a[href*="/enrollment/"]', { timeout: 15000 }).catch(() => {});
+
+  const urlAtual = page.url();
+  const tituloAtual = await page.title();
+  console.log(`Pagina carregada -> URL: ${urlAtual} | Titulo: ${tituloAtual}`);
 
   let logado = await page.evaluate(() =>
     document.querySelectorAll('a[href*="/enrollment/"]').length > 0 ||
     document.body.innerText.includes("Buy now") ||
+    document.body.innerText.includes("Veículos em leilão") ||
     document.body.innerText.includes("Terminar sessão") ||
     document.body.innerText.includes("Logout")
   );
@@ -70,9 +75,10 @@ async function garantirSessao(context, page) {
     return;
   }
 
-  console.log("A tentar login automatico na Autorola...");
+  // Se os cookies expiraram ou pediram login, tenta encontrar a página de login
+  console.log("Cookies nao iniciaram sessao automaticamente. A procurar formulario de login...");
   if (!process.env.AUTOROLA_EMAIL || !process.env.AUTOROLA_PASS) {
-    throw new Error("Configura AUTOROLA_EMAIL, AUTOROLA_PASS ou AUTOROLA_COOKIES_JSON nos Secrets!");
+    throw new Error("Sessao inativa! Exporta novamente o AUTOROLA_COOKIES_JSON com a sessao iniciada.");
   }
 
   try {
@@ -80,30 +86,34 @@ async function garantirSessao(context, page) {
     if (await btnCookie.isVisible({ timeout: 2500 })) await btnCookie.click();
   } catch (e) {}
 
-  const btnLogin = page.locator('a:has-text("Login"), button:has-text("Login"), a:has-text("Entrar")').first();
-  if (await btnLogin.isVisible({ timeout: 3000 }).catch(() => false)) {
+  // Procura botão ou link de Login no cabeçalho (desktop ou menu mobile)
+  const btnLogin = page.locator('a:has-text("Login"), button:has-text("Login"), a:has-text("Entrar"), [href*="login"]').first();
+  if (await btnLogin.isVisible({ timeout: 4000 }).catch(() => false)) {
     await btnLogin.click();
-    await page.waitForTimeout(2000);
+    await page.waitForTimeout(3000);
   }
 
-  const inputUser = page.locator('input[type="text"]:visible, input[type="email"]:visible, input[name*="user"]:visible').first();
+  const inputUser = page.locator('input[type="text"]:visible, input[type="email"]:visible, input[name*="user"]:visible, input[name*="login"]:visible').first();
   const inputPass = page.locator('input[type="password"]:visible').first();
 
-  await inputUser.waitFor({ timeout: 15000 });
+  if (!(await inputUser.isVisible({ timeout: 8000 }).catch(() => false))) {
+    const textoVisivel = await page.evaluate(() => document.body.innerText.slice(0, 400).replace(/\n+/g, " | "));
+    throw new Error(`Formulario de login nao encontrado. Texto na pagina: ${textoVisivel}`);
+  }
+
   await inputUser.fill(process.env.AUTOROLA_EMAIL.trim());
   await inputPass.fill(process.env.AUTOROLA_PASS.trim());
   await inputPass.press('Enter');
 
   await page.waitForTimeout(7000);
   await page.goto(BASE_URL_CARROS, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.waitForTimeout(4000);
+  await page.waitForSelector('a[href*="/enrollment/"]', { timeout: 15000 }).catch(() => {});
 
   logado = await page.evaluate(() =>
     document.querySelectorAll('a[href*="/enrollment/"]').length > 0 ||
-    document.body.innerText.includes("Buy now") ||
-    document.body.innerText.includes("Terminar sessão")
+    document.body.innerText.includes("Buy now")
   );
-  if (!logado) throw new Error("Nao foi possivel entrar na Autorola. Atualiza o AUTOROLA_COOKIES_JSON.");
+  if (!logado) throw new Error("Nao foi possivel entrar na Autorola. Exporta novos cookies no AUTOROLA_COOKIES_JSON.");
   console.log("Login automatico efetuado!");
 }
 
@@ -178,11 +188,6 @@ async function extrairCarrosDaPaginaAtual(page) {
 
   try {
     await garantirSessao(context, page);
-
-    if (!page.url().includes("/vehicles")) {
-      await page.goto(BASE_URL_CARROS, { waitUntil: 'domcontentloaded', timeout: 60000 });
-      await page.waitForTimeout(4000);
-    }
 
     let todosCarros = [];
     const refsGlobais = new Set();
