@@ -267,7 +267,6 @@ async function enriquecerFichaCarro(context, carro) {
 }
 
 (async () => {
-Use o código com cuidado.
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({
 viewport: { width: 1440, height: 900 },
