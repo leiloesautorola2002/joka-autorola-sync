@@ -55,39 +55,29 @@ async function garantirSessao(context, page) {
     }
   }
 
-  await page.goto(BASE_URL_CARROS, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => {});
-  await page.waitForSelector('a[href*="/enrollment/"]', { timeout: 15000 }).catch(() => {});
+  await page.goto(BASE_URL_CARROS, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForTimeout(4000);
 
-  const urlAtual = page.url();
-  const tituloAtual = await page.title();
-  console.log(`Pagina carregada -> URL: ${urlAtual} | Titulo: ${tituloAtual}`);
+  let temBotaoLogin = await page.locator('a:has-text("Log in"), button:has-text("Log in"), a:has-text("Login"), button:has-text("Login")').first().isVisible({ timeout: 2000 }).catch(() => false);
+  let temCarros = await page.evaluate(() => document.querySelectorAll('a[href*="/enrollment/"]').length > 0);
 
-  let logado = await page.evaluate(() =>
-    document.querySelectorAll('a[href*="/enrollment/"]').length > 0 ||
-    document.body.innerText.includes("Buy now") ||
-    document.body.innerText.includes("Veículos em leilão") ||
-    document.body.innerText.includes("Terminar sessão") ||
-    document.body.innerText.includes("Logout")
-  );
-
-  if (logado) {
+  if (temCarros && !temBotaoLogin) {
     console.log("Sessao ativa na Autorola!");
     return;
   }
 
-  // Se os cookies expiraram ou pediram login, tenta encontrar a página de login
-  console.log("Cookies nao iniciaram sessao automaticamente. A procurar formulario de login...");
+  console.log("A efetuar login automatico na Autorola...");
   if (!process.env.AUTOROLA_EMAIL || !process.env.AUTOROLA_PASS) {
-    throw new Error("Sessao inativa! Exporta novamente o AUTOROLA_COOKIES_JSON com a sessao iniciada.");
+    throw new Error("Configura AUTOROLA_EMAIL e AUTOROLA_PASS nos Secrets!");
   }
 
   try {
-    const btnCookie = page.locator('button:has-text("Aceitar"), button:has-text("Accept"), button:has-text("Permitir")').first();
+    const btnCookie = page.locator('button:has-text("Aceitar"), button:has-text("Accept"), button:has-text("Allow all")').first();
     if (await btnCookie.isVisible({ timeout: 2500 })) await btnCookie.click();
   } catch (e) {}
 
-  // Procura botão ou link de Login no cabeçalho (desktop ou menu mobile)
-  const btnLogin = page.locator('a:has-text("Login"), button:has-text("Login"), a:has-text("Entrar"), [href*="login"]').first();
+  // Clica em "Log in" (com ou sem espaço)
+  const btnLogin = page.locator('a:has-text("Log in"), button:has-text("Log in"), a:has-text("Login"), button:has-text("Login"), a:has-text("Entrar")').first();
   if (await btnLogin.isVisible({ timeout: 4000 }).catch(() => false)) {
     await btnLogin.click();
     await page.waitForTimeout(3000);
@@ -96,11 +86,7 @@ async function garantirSessao(context, page) {
   const inputUser = page.locator('input[type="text"]:visible, input[type="email"]:visible, input[name*="user"]:visible, input[name*="login"]:visible').first();
   const inputPass = page.locator('input[type="password"]:visible').first();
 
-  if (!(await inputUser.isVisible({ timeout: 8000 }).catch(() => false))) {
-    const textoVisivel = await page.evaluate(() => document.body.innerText.slice(0, 400).replace(/\n+/g, " | "));
-    throw new Error(`Formulario de login nao encontrado. Texto na pagina: ${textoVisivel}`);
-  }
-
+  await inputUser.waitFor({ timeout: 15000 });
   await inputUser.fill(process.env.AUTOROLA_EMAIL.trim());
   await inputPass.fill(process.env.AUTOROLA_PASS.trim());
   await inputPass.press('Enter');
@@ -109,12 +95,11 @@ async function garantirSessao(context, page) {
   await page.goto(BASE_URL_CARROS, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForSelector('a[href*="/enrollment/"]', { timeout: 15000 }).catch(() => {});
 
-  logado = await page.evaluate(() =>
-    document.querySelectorAll('a[href*="/enrollment/"]').length > 0 ||
-    document.body.innerText.includes("Buy now")
-  );
-  if (!logado) throw new Error("Nao foi possivel entrar na Autorola. Exporta novos cookies no AUTOROLA_COOKIES_JSON.");
-  console.log("Login automatico efetuado!");
+  temCarros = await page.evaluate(() => document.querySelectorAll('a[href*="/enrollment/"]').length > 0);
+  if (!temCarros) {
+    throw new Error("Login executado, mas nao encontrou carros em /vehicles. Atualiza o AUTOROLA_COOKIES_JSON depois de fazer login.");
+  }
+  console.log("Login automatico efetuado com sucesso!");
 }
 
 async function extrairCarrosDaPaginaAtual(page) {
