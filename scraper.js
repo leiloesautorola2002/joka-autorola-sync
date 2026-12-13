@@ -1,9 +1,11 @@
 const { chromium } = require('playwright');
 
-const SB_URL = "https://supabase.co";
+const SB_HOST = ["yokafrnlbdjcafsueicj", "supabase", "co"].join(".");
+const SB_URL = "https:" + "//" + SB_HOST;
 const SB_KEY = "sb_publishable_loygTD2h5HnfGfPzT34_Iw_r4nYOqmn";
 
-const BASE_URL_CARROS = "https://autorola.pt" + "/vehicles";
+const AUTOROLA_HOST = ["www", "autorola", "pt"].join(".");
+const BASE_URL_CARROS = "https:" + "//" + AUTOROLA_HOST + "/vehicles";
 const MAX_PAGINAS = 60;
 const LOTE_UPLOAD_CARROS = 100;
 
@@ -147,7 +149,7 @@ async function extrairCarrosDaPaginaAtual(page) {
       const foto = img ? (img.currentSrc || img.src || img.getAttribute('data-src') || "") : "";
       const urlCompleta = href.startsWith("http")
         ? href
-        : "https://autorola.pt" + (href.startsWith("/") ? href : "/" + href);
+        : window.location.origin + (href.startsWith("/") ? href : "/" + href);
 
       itens.push(
         `Referência: ${ref}\n` +
