@@ -6,7 +6,7 @@ const SB_KEY = "sb_publishable_loygTD2h5HnfGfPzT34_Iw_r4nYOqmn";
 
 const AUTOROLA_HOST = ["www", "autorola", "pt"].join(".");
 const BASE_URL_CARROS = "https:" + "//" + AUTOROLA_HOST + "/vehicles";
-const MAX_PAGINAS = 60;
+const MAX_PAGINAS = 150;
 const LOTE_UPLOAD_CARROS = 100;
 
 async function limparLotesAntigos() {
@@ -106,14 +106,14 @@ async function extrairCarrosDaPaginaAtual(page) {
   await page.waitForSelector('a[href*="/enrollment/"]', { timeout: 12000 }).catch(() => {});
 
   await page.evaluate(async () => {
-    const altura = document.body.scrollHeight || 4500;
+    const altura = document.body.scrollHeight || 5000;
     for (let y = 0; y <= altura; y += 800) {
       window.scrollTo(0, y);
-      await new Promise(r => setTimeout(r, 100));
+      await new Promise(r => setTimeout(r, 90));
     }
     window.scrollTo(0, 0);
   });
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(600);
 
   return await page.evaluate(() => {
     const itens = [];
@@ -145,8 +145,11 @@ async function extrairCarrosDaPaginaAtual(page) {
       if (!texto || texto.length < 15) continue;
       vistos.add(ref);
 
-      const img = melhorCard.querySelector('img[src*="http"], img[data-src*="http"]');
-      const foto = img ? (img.currentSrc || img.src || img.getAttribute('data-src') || "") : "";
+      const imgs = Array.from(melhorCard.querySelectorAll('img[src*="http"], img[data-src*="http"]'))
+        .map(img => img.currentSrc || img.src || img.getAttribute('data-src') || "")
+        .filter(u => u && !u.includes("svg") && !u.includes("flag"));
+      const foto = imgs[0] || "";
+
       const urlCompleta = href.startsWith("http")
         ? href
         : window.location.origin + (href.startsWith("/") ? href : "/" + href);
@@ -195,8 +198,9 @@ async function extrairCarrosDaPaginaAtual(page) {
       if (novosNestaPagina === 0) break;
 
       const proximaPaginaNum = String(p + 1);
+      // Tenta clicar no número da página seguinte, seta "›", "Next" ou botão de paginação
       const btnProxima = page.locator(
-        `nav a:text-is("${proximaPaginaNum}"):visible, nav button:text-is("${proximaPaginaNum}"):visible, [class*="pagination"] a:text-is("${proximaPaginaNum}"):visible, [class*="pagination"] button:text-is("${proximaPaginaNum}"):visible, a[rel="next"]:visible, button[aria-label*="Next"]:visible, button[aria-label*="Seguinte"]:visible, a:has-text("Seguinte"):visible, a:has-text("Next"):visible`
+        `a:text-is("${proximaPaginaNum}"):visible, button:text-is("${proximaPaginaNum}"):visible, a[rel="next"]:visible, button[aria-label*="Next"]:visible, button[aria-label*="Seguinte"]:visible, a:has-text("Seguinte"):visible, a:has-text("Next"):visible, [class*="pagination"] a:has-text("›"):visible, [class*="pagination"] button:has-text("›"):visible, [class*="pagination"] li:last-child a:visible, [class*="pagination"] li:last-child button:visible`
       ).first();
 
       if (await btnProxima.isVisible({ timeout: 2500 }).catch(() => false)) {
@@ -207,10 +211,12 @@ async function extrairCarrosDaPaginaAtual(page) {
           console.log("Chegou a ultima pagina.");
           break;
         }
+        await btnProxima.scrollIntoViewIfNeeded().catch(() => {});
         await btnProxima.click();
         await page.waitForTimeout(4000);
       } else {
-        const proximaUrl = `${BASE_URL_CARROS}?page=${p + 1}`;
+        const sep = BASE_URL_CARROS.includes("?") ? "&" : "?";
+        const proximaUrl = `${BASE_URL_CARROS}${sep}page=${p + 1}`;
         await page.goto(proximaUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
         await page.waitForTimeout(4000);
       }
