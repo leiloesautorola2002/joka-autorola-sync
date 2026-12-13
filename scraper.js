@@ -1,10 +1,9 @@
 const { chromium } = require('playwright');
 
-const SB_HOST = ["lwhsnaujqgjrknhyssyf", "supabase", "co"].join(".");
-const SB_URL = "https://" + SB_HOST;
-const SB_KEY = "sb_publishable_57BDd94eXdBrEEV2KLMD-g_f6LlbY67";
+const SB_URL = "https://supabase.co";
+const SB_KEY = "sb_publishable_loygTD2h5HnfGfPzT34_Iw_r4nYOqmn";
 
-const BASE_URL_CARROS = "https://autorola.pt";
+const BASE_URL_CARROS = "https://autorola.pt" + "/vehicles";
 const MAX_PAGINAS = 60;
 const LOTE_UPLOAD_CARROS = 100;
 
@@ -76,7 +75,6 @@ async function garantirSessao(context, page) {
     if (await btnCookie.isVisible({ timeout: 2500 })) await btnCookie.click();
   } catch (e) {}
 
-  // Clica em "Log in" (com ou sem espaço)
   const btnLogin = page.locator('a:has-text("Log in"), button:has-text("Log in"), a:has-text("Login"), button:has-text("Login"), a:has-text("Entrar")').first();
   if (await btnLogin.isVisible({ timeout: 4000 }).catch(() => false)) {
     await btnLogin.click();
@@ -97,7 +95,7 @@ async function garantirSessao(context, page) {
 
   temCarros = await page.evaluate(() => document.querySelectorAll('a[href*="/enrollment/"]').length > 0);
   if (!temCarros) {
-    throw new Error("Login executado, mas nao encontrou carros em /vehicles. Atualiza o AUTOROLA_COOKIES_JSON depois de fazer login.");
+    throw new Error("Login executado, mas nao encontrou carros em /vehicles.");
   }
   console.log("Login automatico efetuado com sucesso!");
 }
@@ -194,19 +192,20 @@ async function extrairCarrosDaPaginaAtual(page) {
       console.log(`Pagina ${p}: ${novosNestaPagina} carros novos encontrados (Total: ${todosCarros.length}).`);
       if (novosNestaPagina === 0) break;
 
-      const btnSeguinte = page.locator(
-        'a[rel="next"]:visible, button[aria-label*="Next"]:visible, button[aria-label*="Seguinte"]:visible, a:has-text("Seguinte"):visible, a:has-text("Next"):visible, li.next a:visible, [class*="pagination"] a:has-text("›"):visible, [class*="pagination"] button:has-text("›"):visible, [class*="pagination"] a:has-text(">"):visible, [class*="pagination"] button:has-text(">"):visible'
+      const proximaPaginaNum = String(p + 1);
+      const btnProxima = page.locator(
+        `nav a:text-is("${proximaPaginaNum}"):visible, nav button:text-is("${proximaPaginaNum}"):visible, [class*="pagination"] a:text-is("${proximaPaginaNum}"):visible, [class*="pagination"] button:text-is("${proximaPaginaNum}"):visible, a[rel="next"]:visible, button[aria-label*="Next"]:visible, button[aria-label*="Seguinte"]:visible, a:has-text("Seguinte"):visible, a:has-text("Next"):visible`
       ).first();
 
-      if (await btnSeguinte.isVisible({ timeout: 2500 }).catch(() => false)) {
-        const desativado = await btnSeguinte.getAttribute('disabled');
-        const ariaDisabled = await btnSeguinte.getAttribute('aria-disabled');
-        const classe = (await btnSeguinte.getAttribute('class')) || "";
+      if (await btnProxima.isVisible({ timeout: 2500 }).catch(() => false)) {
+        const desativado = await btnProxima.getAttribute('disabled');
+        const ariaDisabled = await btnProxima.getAttribute('aria-disabled');
+        const classe = (await btnProxima.getAttribute('class')) || "";
         if (desativado !== null || ariaDisabled === "true" || classe.includes("disabled")) {
           console.log("Chegou a ultima pagina.");
           break;
         }
-        await btnSeguinte.click();
+        await btnProxima.click();
         await page.waitForTimeout(4000);
       } else {
         const proximaUrl = `${BASE_URL_CARROS}?page=${p + 1}`;
@@ -225,7 +224,7 @@ async function extrairCarrosDaPaginaAtual(page) {
       }
       console.log(`Concluido! Total enviados para o Supabase: ${todosCarros.length} carros.`);
     } else {
-      console.log("Nenhum carro extraido. Verifica se os cookies ainda estao validos.");
+      console.log("Nenhum carro extraido.");
     }
   } finally {
     await browser.close();
